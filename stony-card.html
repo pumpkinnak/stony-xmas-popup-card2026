@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wishing You a Merry Merry Christmas</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #6f2422;
+      font-family: "Georgia", serif;
+    }
+    #canvas-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+    #vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(
+        ellipse at 50% 52%,
+        rgba(111, 36, 34, 0) 56%,
+        rgba(78, 22, 20, 0.36) 85%,
+        rgba(50, 12, 11, 0.7) 100%
+      );
+      z-index: 2;
+    }
+    #ui-bar {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 10;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      max-width: 94vw;
+    }
+    .paper-btn {
+      background: #fdf6f5;
+      color: #6e2422;
+      border: 1.5px solid #4d1514;
+      border-radius: 6px;
+      padding: 8px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      box-shadow: 0 3px 0 #4d1514, 0 6px 14px rgba(38, 9, 8, 0.35);
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease;
+    }
+    .paper-btn.primary {
+      background: #fff4d6;
+      color: #5c1c1a;
+    }
+    .paper-btn:hover {
+      background: #ffffff;
+      transform: translateY(-1px);
+    }
+    .paper-btn:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 #4d1514;
+    }
+    #hint-pill {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      background: rgba(253, 246, 245, 0.92);
+      color: #6e2422;
+      border: 1.5px solid #4d1514;
+      border-radius: 999px;
+      padding: 7px 18px;
+      font-size: 12px;
+      letter-spacing: 0.03em;
+      box-shadow: 0 3px 0 #4d1514, 0 6px 16px rgba(38, 9, 8, 0.35);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #error-banner {
+      display: none;
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      z-index: 20;
+      background: #fff4d6;
+      color: #5c1c1a;
+      border: 1.5px solid #4d1514;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      max-width: 340px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="vignette"></div>
+
+  <div id="error-banner">
+    <div id="error-text"></div>
+    <button class="paper-btn" style="margin-top:8px;" onclick="document.getElementById('fallback-file').click()">手動選擇圖片測試</button>
+    <input type="file" id="fallback-file" accept="image/*" style="display:none" />
+  </div>
+
+  <div id="ui-bar">
+    <button class="paper-btn primary" id="btn-replay">Open Again</button>
+    <button class="paper-btn" id="btn-toggle-book">Open/Close</button>
+    <button class="paper-btn" id="btn-reset-cam">Reset View</button>
+  </div>
+
+  <div id="hint-pill">Drag with one finger to rotate · Pinch to zoom in on pop-up paper details</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const HERO_CANDIDATES = [
+      './Christmas 2026_Stony_2.jpg',
+      './couple.jpg',
+      './couple.png',
+      './Couple.png',
+      './couple.PNG'
+    ];
+
+    const PALETTE = {
+      bgDeep: '#742624',
+      bgScene: '#7c2927',
+      redPrimary: '#9c3835',
+      redMid: '#a83e3b',
+      redDark: '#7c2927',
+      redLine: '#6e2321',
+      redInk: '#4d1514',
+      cream: '#fcf8f7',
+      creamEdge: '#f7efee',
+      softRose: '#e8a8a4',
+      heartPink: '#f49888',
+      goldStar: '#f4d384'
+    };
+
+    function mulberry32(seed) {
+      return function() {
+        let t = seed += 0x6D2B79F5;
+        t = Math.imul(t ^ t >>> 15, t | 1);
+        t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+    const rand = mulberry32(20261225);
+
+    function createPaperFiberTexture(baseHex, fiberIntensity = 12) {
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, size, size);
+
+      const imgData = ctx.getImageData(0, 0, size, size);
+      const data = imgData.data;
+      const localRand = mulberry32(88421);
+
+      for (let i = 0; i < data.length; i += 4) {
+        const n = (localRand() - 0.5) * fiberIntensity;
+        data[i] = Math.min(255, Math.max(0, data[i] + n));
+        data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + n));
+        data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + n));
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      ctx.lineWidth = 0.6;
+      for (let i = 0; i < 220; i++) {
+        const x = localRand() * size;
+        const y = localRand() * size;
+        const angle = localRand() * Math.PI * 2;
+        const len = 3 + localRand() * 5;
+        ctx.strokeStyle = localRand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(65,18,17,0.06)';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+        ctx.stroke();
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const fiberBumpTex = createPaperFiberTexture('#808080', 18);
+
+    class PaperSoundEngine {
+      constructor() {
+        this.enabled = true;
+        this.ctx = null;
+        this.lastPlayTime = 0;
+      }
+      init() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+      playPaperFlap(intensity = 0.55) {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        if (now - this.lastPlayTime < 0.14) return;
+        this.lastPlayTime = now;
+
+        const duration = 0.22 + intensity * 0.12;
+        const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const output = buffer.getChannelData(0);
+
+        for (let i = 0; i < bufferSize; i++) {
+          const env = Math.sin((i / bufferSize) * Math.PI);
+          output[i] = (Math.random() * 2 - 1) * env * env;
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(480 + intensity * 220, now);
+        filter.frequency.exponentialRampToValueAtTime(260, now + duration);
+        filter.Q.value = 1.4;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.055 * intensity, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        noise.start(now);
+        noise.stop(now + duration);
+      }
+    }
+    const soundEngine = new PaperSoundEngine();
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(PALETTE.bgScene);
+
+    const camera = new THREE.PerspectiveCamera(
+      30,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      100
+    );
+    const defaultCamPos = new THREE.Vector3(0, 6.9, 13.8);
+    const defaultCamTarget = new THREE.Vector3(0, 1.45, 0.25);
+    camera.position.copy(defaultCamPos);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.03;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.copy(defaultCamTarget);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.065;
+    controls.minDistance = 6.2;
+    controls.maxDistance = 24.0;
+    controls.maxPolarAngle = Math.PI * 0.47;
+    controls.minPolarAngle = 0.18;
+    controls.update();
+
+    const hemiLight = new THREE.HemisphereLight('#f8d6d4', '#5c1c1a', 0.72);
+    scene.add(hemiLight);
+
+    const frontFillLight = new THREE.DirectionalLight('#fce6e4', 0.48);
+    frontFillLight.position.set(-2.5, 5.5, 9.5);
+    scene.add(frontFillLight);
+
+    const keyLight = new THREE.DirectionalLight('#fff2d6', 1.42);
+    keyLight.position.set(7.5, 8.2, 6.2);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 26;
+    const d = 7.5;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.018;
+    keyLight.shadow.radius = 2.6;
+    scene.add(keyLight);
+
+    const CARD_THICKNESS = 0.065;
+    const cutEdgeDarkMat = new THREE.MeshLambertMaterial({
+      color: PALETTE.redDark,
+      bumpMap: fiberBumpTex,
+      bumpScale: 0.003
+    });
+    const cutEdgeCreamMat = new THREE.MeshLambertMaterial({
+      color: PALETTE.creamEdge,
+      bumpMap: fiberBumpTex,
+      bumpScale: 0.003
+    });
+
+    function createPrintedCardMesh({
+      width,
+      height,
+      drawFn,
+      shapeFn = null,
+      thickness = CARD_THICKNESS,
+      edgeMaterial = cutEdgeCreamMat,
+      texScale = 512,
+      doubleSidedPrint = true
+    }) {
+      const aspect = width / height;
+      const cw = aspect >= 1 ? texScale : Math.round(texScale * aspect);
+      const ch = aspect >= 1 ? Math.round(texScale / aspect) : texScale;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(64, cw);
+      canvas.height = Math.max(64, ch);
+      const ctx = canvas.getContext('2d');
+
+      drawFn(ctx, canvas.width, canvas.height);
+
+      ctx.save();
+      ctx.globalAlpha = 0.045;
+      const pattern = ctx.createPattern(fiberBumpTex.image, 'repeat');
+      if (pattern) {
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.restore();
+
+      const frontTex = new THREE.CanvasTexture(canvas);
+      frontTex.colorSpace = THREE.SRGBColorSpace;
+      frontTex.anisotropy = 4;
+
+      const shape = new THREE.Shape();
+      if (shapeFn) {
+        shapeFn(shape, width, height);
+      } else {
+        const hw = width / 2;
+        shape.moveTo(-hw, 0);
+        shape.lineTo(hw, 0);
+        shape.lineTo(hw, height);
+        shape.lineTo(-hw, height);
+        shape.closePath();
+      }
+
+      const extrudeSettings = {
+        depth: thickness,
+        bevelEnabled: true,
+        bevelSegments: 1,
+        steps: 1,
+        bevelSize: 0.004,
+        bevelThickness: 0.004,
+        curveSegments: 24
+      };
+
+      const geom = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+
+      const pos = geom.attributes.position;
+      const uv = geom.attributes.uv;
+      const norm = geom.attributes.normal;
+      const hw = width / 2;
+
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const nz = norm.getZ(i);
+        const u = (x + hw) / width;
+        const v = y / height;
+        if (nz < -0.5 && doubleSidedPrint) {
+          uv.setXY(i, 1 - u, v);
+        } else {
+          uv.setXY(i, u, v);
+        }
+      }
+      uv.needsUpdate = true;
+      geom.translate(0, 0, -thickness / 2);
+
+      const frontMat = new THREE.MeshLambertMaterial({
+        map: frontTex,
+        bumpMap: fiberBumpTex,
+        bumpScale: 0.003
+      });
+
+      const mesh = new THREE.Mesh(geom, [frontMat, edgeMaterial]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    const animatedHinges = [];
+
+    class PaperHinge {
+      constructor({
+        name,
+        parent,
+        position = new THREE.Vector3(),
+        rotationY = 0,
+        flatAngleX = -Math.PI * 0.49,
+        openAngleX = 0,
+        delay = 0.2,
+        stiffness = 140,
+        damping = 12.5,
+        swayAmp = 0.01,
+        swayFreq = 1.3,
+        swayPhase = 0,
+        hideBeforeDelay = false
+      }) {
+        this.name = name;
+        this.pivot = new THREE.Group();
+        this.pivot.position.copy(position);
+        this.pivot.rotation.y = rotationY;
+        parent.add(this.pivot);
+
+        this.flatAngleX = flatAngleX;
+        this.openAngleX = openAngleX;
+        this.delay = delay;
+        this.stiffness = stiffness;
+        this.damping = damping;
+        this.swayAmp = swayAmp;
+        this.swayFreq = swayFreq;
+        this.swayPhase = swayPhase;
+        this.hideBeforeDelay = hideBeforeDelay;
+
+        this.angle = flatAngleX;
+        this.velocity = 0;
+        this.targetAngle = openAngleX;
+        this.triggeredSound = false;
+        this.pivot.rotation.x = this.angle;
+        if (this.hideBeforeDelay) {
+          this.pivot.visible = false;
+        }
+
+        animatedHinges.push(this);
+      }
+
+      reset(isOpen = true) {
+        this.angle = this.flatAngleX;
+        this.velocity = 0;
+        this.targetAngle = isOpen ? this.openAngleX : this.flatAngleX;
+        this.triggeredSound = false;
+        this.pivot.rotation.x = this.angle;
+        if (this.hideBeforeDelay) {
+          this.pivot.visible = false;
+        }
+      }
+
+      setTargetOpen(isOpen) {
+        this.targetAngle = isOpen ? this.openAngleX : this.flatAngleX;
+        this.triggeredSound = false;
+      }
+
+      update(elapsed, dt, isBookOpen) {
+        const effectiveTarget = isBookOpen ? this.openAngleX : this.flatAngleX;
+        if (elapsed < this.delay && isBookOpen) {
+          this.pivot.rotation.x = this.flatAngleX;
+          if (this.hideBeforeDelay) this.pivot.visible = false;
+          return;
+        }
+
+        if (this.hideBeforeDelay && isBookOpen) {
+          this.pivot.visible = true;
+        }
+
+        if (!this.triggeredSound && isBookOpen && elapsed >= this.delay && elapsed < this.delay + 0.08) {
+          this.triggeredSound = true;
+          soundEngine.playPaperFlap(0.5);
+        }
+
+        const force = (effectiveTarget - this.angle) * this.stiffness;
+        this.velocity = (this.velocity + force * dt) * Math.exp(-this.damping * dt);
+        this.angle += this.velocity * dt;
+
+        if (this.hideBeforeDelay && !isBookOpen && Math.abs(this.angle - this.flatAngleX) < 0.08) {
+          this.pivot.visible = false;
+        }
+
+        let idleSway = 0;
+        if (isBookOpen && Math.abs(effectiveTarget - this.angle) < 0.02) {
+          idleSway = Math.sin(elapsed * this.swayFreq + this.swayPhase) * this.swayAmp;
+        }
+
+        this.pivot.rotation.x = this.angle + idleSway;
+      }
+    }
+
+    function drawHandStar(ctx, cx, cy, outerR, filled = false) {
+      const innerR = outerR * 0.42;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? outerR : innerR;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      if (filled) ctx.fill();
+      ctx.stroke();
+    }
+
+    function createOpenBookBase(parent) {
+      const bookGroup = new THREE.Group();
+      parent.add(bookGroup);
+
+      const coverCard = createPrintedCardMesh({
+        width: 11.6,
+        height: 8.0,
+        thickness: 0.16,
+        edgeMaterial: cutEdgeDarkMat,
+        texScale: 1024,
+        doubleSidedPrint: false,
+        drawFn: (ctx, W, H) => {
+          ctx.fillStyle = '#68201e';
+          ctx.fillRect(0, 0, W, H);
+          ctx.strokeStyle = '#d9b86c';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(24, 24, W - 48, H - 48);
+          ctx.fillStyle = '#471312';
+          ctx.fillRect(W * 0.494, 0, W * 0.012, H);
+        }
+      });
+      coverCard.rotation.x = -Math.PI / 2;
+      coverCard.position.set(0, 0, 0.2);
+      bookGroup.add(coverCard);
+
+      const leftPage = createPrintedCardMesh({
+        width: 5.45,
+        height: 7.45,
+        thickness: 0.11,
+        edgeMaterial: cutEdgeCreamMat,
+        texScale: 1024,
+        doubleSidedPrint: false,
+        drawFn: (ctx, W, H) => {
+          const grad = ctx.createLinearGradient(0, 0, W, H);
+          grad.addColorStop(0, '#933431');
+          grad.addColorStop(0.75, '#9c3835');
+          grad.addColorStop(1, '#7e2b29');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.strokeStyle = PALETTE.cream;
+          ctx.lineWidth = 10;
+          ctx.strokeRect(14, 14, W - 28, H - 28);
+        }
+      });
+      leftPage.rotation.x = -Math.PI / 2;
+      leftPage.rotation.z = 0.01;
+      leftPage.position.set(-2.72, 0.13, 0.2);
+      bookGroup.add(leftPage);
+
+      const rightPage = createPrintedCardMesh({
+        width: 5.45,
+        height: 7.45,
+        thickness: 0.11,
+        edgeMaterial: cutEdgeCreamMat,
+        texScale: 1024,
+        doubleSidedPrint: false,
+        drawFn: (ctx, W, H) => {
+          const grad = ctx.createLinearGradient(0, 0, W, H);
+          grad.addColorStop(0, '#7e2b29');
+          grad.addColorStop(0.25, '#9c3835');
+          grad.addColorStop(1, '#933431');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.strokeStyle = PALETTE.cream;
+          ctx.lineWidth = 10;
+          ctx.strokeRect(14, 14, W - 28, H - 28);
+        }
+      });
+      rightPage.rotation.x = -Math.PI / 2;
+      rightPage.rotation.z = -0.01;
+      rightPage.position.set(2.72, 0.13, 0.2);
+      bookGroup.add(rightPage);
+
+      const cloudStage = createPrintedCardMesh({
+        width: 5.6,
+        height: 3.7,
+        thickness: 0.055,
+        edgeMaterial: cutEdgeCreamMat,
+        texScale: 512,
+        doubleSidedPrint: false,
+        shapeFn: (s, w, h) => {
+          const hw = w / 2;
+          s.moveTo(-hw * 0.78, h * 0.18);
+          s.quadraticCurveTo(-hw * 1.05, h * 0.45, -hw * 0.75, h * 0.75);
+          s.quadraticCurveTo(-hw * 0.45, h * 1.06, 0, h * 0.95);
+          s.quadraticCurveTo(hw * 0.45, h * 1.06, hw * 0.75, h * 0.75);
+          s.quadraticCurveTo(hw * 1.05, h * 0.45, hw * 0.78, h * 0.18);
+          s.quadraticCurveTo(hw * 0.42, -h * 0.05, 0, h * 0.04);
+          s.quadraticCurveTo(-hw * 0.42, -h * 0.05, -hw * 0.78, h * 0.18);
+          s.closePath();
+        },
+        drawFn: (ctx, W, H) => {
+          ctx.fillStyle = PALETTE.cream;
+          ctx.fillRect(0, 0, W, H);
+          ctx.strokeStyle = PALETTE.redPrimary;
+          ctx.lineWidth = 4;
+          drawHandStar(ctx, W * 0.22, H * 0.36, 16, false);
+          drawHandStar(ctx, W * 0.78, H * 0.32, 18, false);
+          drawHandStar(ctx, W * 0.72, H * 0.66, 15, false);
+        }
+      });
+      cloudStage.rotation.x = -Math.PI / 2;
+      cloudStage.position.set(0, 0.19, 0.42);
+      bookGroup.add(cloudStage);
+
+      return bookGroup;
+    }
+
+    function createDieCutSnowVillage(parent) {
+      const archHinge = new PaperHinge({
+        name: 'cloud-star-backdrop',
+        parent,
+        position: new THREE.Vector3(0, 0.18, -2.65),
+        delay: 0.14,
+        stiffness: 120,
+        damping: 13,
+        swayAmp: 0.012,
+        swayPhase: 0.2
+      });
+
+      const archCard = createPrintedCardMesh({
+        width: 9.2,
+        height: 4.3,
+        thickness: 0.065,
+        edgeMaterial: cutEdgeCreamMat,
+        texScale: 1024,
+        shapeFn: (s, w, h) => {
+          const hw = w / 2;
+          s.moveTo(-hw, 0);
+          s.lineTo(hw, 0);
+          s.lineTo(hw * 0.96, h * 0.56);
+          s.quadraticCurveTo(hw * 0.88, h * 0.92, hw * 0.45, h * 0.94);
+          s.quadraticCurveTo(0, h * 1.08, -hw * 0.45, h * 0.94);
+          s.quadraticCurveTo(-hw * 0.88, h * 0.92, -hw * 0.96, h * 0.56);
+          s.closePath();
+        },
+        drawFn: (ctx, W, H) => {
+          const g = ctx.createLinearGradient(0, 0, 0, H);
+          g.addColorStop(0, '#8d312e');
+          g.addColorStop(1, '#a93f3c');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 4;
+          drawHandStar(ctx, W * 0.20, H * 0.28, 24, false);
+          drawHandStar(ctx, W * 0.64, H * 0.22, 18, false);
+          drawHandStar(ctx, W * 0.72, H * 0.34, 26, false);
+          drawHandStar(ctx, W * 0.85, H * 0.24, 22, false);
+
+          ctx.strokeStyle = 'rgba(252, 248, 247, 0.78)';
+          ctx.lineWidth = 3.5;
+          drawHandStar(ctx, W * 0.82, H * 0.72, 46, false);
+        }
+      });
+      archHinge.pivot.add(archCard);
+
+      const villageHinge = new PaperHinge({
+        name: 'diecut-snow-village',
+        parent,
+        position: new THREE.Vector3(0, 0.18, -1.85),
+        delay: 0.28,
+        stiffness: 130,
+        damping: 12.8,
+        swayAmp: 0.008,
+        swayPhase: 1.0
+      });
+
+      const villageSpecs = [
+        { x: -3.9, w: 0.82, h: 1.25, type: 'flat', zOff: 0.02, win: [3, 4] },
+        { x: -3.05, w: 0.78, h: 1.05, type: 'gable', zOff: -0.02, win: [2, 2] },
+        { x: -2.2, w: 0.92, h: 1.18, type: 'gable', zOff: 0.03, win: [2, 3] },
+        { x: -1.42, w: 0.52, h: 0.95, type: 'tree', zOff: -0.04 },
+        { x: -0.95, w: 0.58, h: 1.22, type: 'tree', zOff: 0.01 },
+        { x: -0.18, w: 0.95, h: 1.58, type: 'church', zOff: -0.03, win: [2, 3] },
+        { x: 0.85, w: 0.88, h: 1.12, type: 'gable', zOff: 0.02, win: [2, 2] },
+        { x: 1.65, w: 0.52, h: 0.92, type: 'tree', zOff: -0.03 },
+        { x: 2.35, w: 0.82, h: 1.42, type: 'flat', zOff: 0.02, win: [2, 5] },
+        { x: 3.25, w: 0.88, h: 1.32, type: 'flat', zOff: -0.02, win: [3, 4] },
+        { x: 4.02, w: 0.50, h: 0.88, type: 'tree', zOff: 0.03 }
+      ];
+
+      villageSpecs.forEach((b, idx) => {
+        const piece = createPrintedCardMesh({
+          width: b.w,
+          height: b.h,
+          thickness: 0.052,
+          edgeMaterial: cutEdgeCreamMat,
+          texScale: 384,
+          shapeFn: (s, w, h) => {
+            const hw = w / 2;
+            if (b.type === 'gable') {
+              s.moveTo(-hw, 0);
+              s.lineTo(hw, 0);
+              s.lineTo(hw, h * 0.66);
+              s.lineTo(0, h);
+              s.lineTo(-hw, h * 0.66);
+              s.closePath();
+            } else if (b.type === 'church') {
+              const sw = hw * 0.36;
+              s.moveTo(-hw, 0);
+              s.lineTo(hw, 0);
+              s.lineTo(hw, h * 0.56);
+              s.lineTo(sw, h * 0.56);
+              s.lineTo(sw * 0.82, h * 0.84);
+              s.lineTo(0, h);
+              s.lineTo(-sw * 0.82, h * 0.84);
+              s.lineTo(-sw, h * 0.56);
+              s.lineTo(-hw, h * 0.56);
+              s.closePath();
+            } else if (b.type === 'tree') {
+              s.moveTo(-hw * 0.15, 0);
+              s.lineTo(hw * 0.15, 0);
+              s.lineTo(hw * 0.15, h * 0.18);
+              s.lineTo(hw * 0.92, h * 0.18);
+              s.lineTo(hw * 0.35, h * 0.45);
+              s.lineTo(hw * 0.75, h * 0.45);
+              s.lineTo(hw * 0.25, h * 0.72);
+              s.lineTo(hw * 0.55, h * 0.72);
+              s.lineTo(0, h);
+              s.lineTo(-hw * 0.55, h * 0.72);
+              s.lineTo(-hw * 0.25, h * 0.72);
+              s.lineTo(-hw * 0.75, h * 0.45);
+              s.lineTo(-hw * 0.35, h * 0.45);
+              s.lineTo(-hw * 0.92, h * 0.18);
+              s.lineTo(-hw * 0.15, h * 0.18);
+              s.closePath();
+            } else {
+              s.moveTo(-hw, 0);
+              s.lineTo(hw, 0);
+              s.lineTo(hw, h);
+              s.lineTo(-hw, h);
+              s.closePath();
+            }
+          },
+          drawFn: (ctx, W, H) => {
+            ctx.fillStyle = PALETTE.cream;
+            ctx.fillRect(0, 0, W, H);
+
+            if (b.type !== 'tree' && b.win) {
+              const [cols, rows] = b.win;
+              ctx.fillStyle = PALETTE.redPrimary;
+              const topStart = b.type === 'flat' ? H * 0.14 : H * 0.36;
+              const usableH = H * 0.45;
+              const cellW = (W * 0.68) / cols;
+              const cellH = usableH / rows;
+              for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                  ctx.fillRect(
+                    W * 0.16 + c * cellW,
+                    topStart + r * cellH,
+                    cellW * 0.55,
+                    cellH * 0.52
+                  );
+                }
+              }
+            }
+          }
+        });
+        piece.position.set(b.x, 0, b.zOff + (idx % 2 === 0 ? 0.03 : -0.03));
+        villageHinge.pivot.add(piece);
+      });
+    }
+
+    function buildHeroCardFromImage(imgElement, removeBlackBg = true) {
+      const w = 3.35;
+      const h = 3.25;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const scale = canvas.height / imgElement.naturalHeight;
+      const dw = imgElement.naturalWidth * scale;
+      const dh = imgElement.naturalHeight * scale;
+      const dx = (canvas.width - dw) / 2;
+      const dy = 0;
+      ctx.drawImage(imgElement, dx, dy, dw, dh);
+
+      if (removeBlackBg) {
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const px = imgData.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          if (r < 24 && g < 24 && b < 24) {
+            px[i + 3] = 0;
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+
+      const group = new THREE.Group();
+      const planeGeom = new THREE.PlaneGeometry(w, h);
+      planeGeom.translate(0, h / 2, 0);
+
+      const frontMat = new THREE.MeshLambertMaterial({
+        map: tex,
+        transparent: true,
+        alphaTest: 0.25,
+        side: THREE.DoubleSide
+      });
+      const backMat = new THREE.MeshLambertMaterial({
+        map: tex,
+        color: '#f5dedc',
+        transparent: true,
+        alphaTest: 0.25,
+        side: THREE.DoubleSide
+      });
+
+      const frontLayer = new THREE.Mesh(planeGeom, frontMat);
+      frontLayer.position.z = 0.018;
+      frontLayer.castShadow = true;
+      frontLayer.receiveShadow = true;
+
+      const backLayer = new THREE.Mesh(planeGeom, backMat);
+      backLayer.position.z = -0.018;
+      backLayer.castShadow = true;
+      backLayer.receiveShadow = true;
+
+      group.add(frontLayer);
+      group.add(backLayer);
+      return group;
+    }
+
+    function createHeroCoupleGroup(parent) {
+      const heroGroup = new THREE.Group();
+      parent.add(heroGroup);
+
+      const mainHinge = new PaperHinge({
+        name: 'hero-couple-main',
+        parent: heroGroup,
+        position: new THREE.Vector3(0, 0.18, 0.35),
+        flatAngleX: -Math.PI * 0.49,
+        openAngleX: 0,
+        delay: 0.48,
+        stiffness: 150,
+        damping: 12.2,
+        swayAmp: 0.008,
+        swayPhase: 0.4
+      });
+
+      let currentMesh = null;
+      function mountImg(img) {
+        if (currentMesh) mainHinge.pivot.remove(currentMesh);
+        currentMesh = buildHeroCardFromImage(img, true);
+        mainHinge.pivot.add(currentMesh);
+        document.getElementById('error-banner').style.display = 'none';
+      }
+
+      function tryLoad(index) {
+        if (index >= HERO_CANDIDATES.length) {
+          const banner = document.getElementById('error-banner');
+          const text = document.getElementById('error-text');
+          banner.style.display = 'block';
+          if (window.location.protocol === 'file:') {
+            text.innerHTML = '<b>偵測到直接從本機雙擊開啟 (file://)</b><br>瀏覽器安全機制會封鎖讀取同資料夾的圖片，請上傳到 GitHub Pages 後開啟，或先點下方按鈕測試：';
+          } else {
+            text.innerHTML = '<b>找不到插畫檔案</b><br>請確認 <code>Christmas 2026_Stony_2.jpg</code> 已上傳到與 <code>index.html</code> 相同的資料夾：';
+          }
+          return;
+        }
+        const img = new Image();
+        img.onload = () => mountImg(img);
+        img.onerror = () => tryLoad(index + 1);
+        img.src = HERO_CANDIDATES[index];
+      }
+
+      tryLoad(0);
+
+      document.getElementById('fallback-file').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => mountImg(img);
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      return mainHinge;
+    }
+
+    function createHeartSpeechBubblePopUp(parent) {
+      const bubbleHinge = new PaperHinge({
+        name: 'heart-speech-bubble',
+        parent,
+        position: new THREE.Vector3(-0.02, 3.18, 0.42),
+        flatAngleX: -Math.PI * 0.96,
+        openAngleX: 0.04,
+        delay: 1.05,
+        stiffness: 195,
+        damping: 11.2,
+        swayAmp: 0.022,
+        swayFreq: 2.1,
+        swayPhase: 0.5,
+        hideBeforeDelay: true
+      });
+
+      const bubbleCard = createPrintedCardMesh({
+        width: 0.88,
+        height: 0.84,
+        thickness: 0.042,
+        edgeMaterial: cutEdgeCreamMat,
+        texScale: 512,
+        shapeFn: (s, w, h) => {
+          const hw = w / 2;
+          s.moveTo(0, 0);
+          s.lineTo(hw * 0.22, h * 0.22);
+          s.quadraticCurveTo(hw * 0.95, h * 0.20, hw * 0.98, h * 0.54);
+          s.quadraticCurveTo(hw * 1.0, h * 0.88, hw * 0.45, h * 0.92);
+          s.quadraticCurveTo(0, h * 1.04, -hw * 0.45, h * 0.92);
+          s.quadraticCurveTo(-hw * 1.0, h * 0.88, -hw * 0.98, h * 0.54);
+          s.quadraticCurveTo(-hw * 0.95, h * 0.20, -hw * 0.22, h * 0.22);
+          s.closePath();
+        },
+        drawFn: (ctx, W, H) => {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.strokeStyle = PALETTE.redInk;
+          ctx.lineWidth = 10;
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(W * 0.5, H * 0.96);
+          ctx.lineTo(W * 0.60, H * 0.76);
+          ctx.quadraticCurveTo(W * 0.92, H * 0.76, W * 0.93, H * 0.46);
+          ctx.quadraticCurveTo(W * 0.94, H * 0.14, W * 0.70, H * 0.12);
+          ctx.quadraticCurveTo(W * 0.50, H * 0.03, W * 0.30, H * 0.12);
+          ctx.quadraticCurveTo(W * 0.06, H * 0.14, W * 0.07, H * 0.46);
+          ctx.quadraticCurveTo(W * 0.08, H * 0.76, W * 0.40, H * 0.76);
+          ctx.closePath();
+          ctx.stroke();
+
+          const hx = W * 0.50;
+          const hy = H * 0.42;
+          const hs = W * 0.20;
+          ctx.fillStyle = PALETTE.heartPink;
+          ctx.strokeStyle = PALETTE.redInk;
+          ctx.lineWidth = 8;
+
+          ctx.beginPath();
+          ctx.moveTo(hx, hy + hs * 0.85);
+          ctx.bezierCurveTo(hx - hs * 1.35, hy + hs * 0.05, hx - hs * 0.75, hy - hs * 0.88, hx, hy - hs * 0.25);
+          ctx.bezierCurveTo(hx + hs * 0.75, hy - hs * 0.88, hx + hs * 1.35, hy + hs * 0.05, hx, hy + hs * 0.85);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.ellipse(hx - hs * 0.35, hy - hs * 0.25, hs * 0.14, hs * 0.08, -0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      bubbleHinge.pivot.add(bubbleCard);
+      return bubbleHinge;
+    }
+
+    function createGreetingBannerPopUp(parent) {
+      const bannerHinge = new PaperHinge({
+        name: 'greeting-banner-popup',
+        parent,
+        position: new THREE.Vector3(0, 0.19, 2.55),
+        flatAngleX: -Math.PI * 0.49,
+        openAngleX: -0.18,
+        delay: 1.22,
+        stiffness: 175,
+        damping: 12.0,
+        swayAmp: 0.006,
+        swayPhase: 1.8,
+        hideBeforeDelay: true
+      });
+
+      const bannerCard = createPrintedCardMesh({
+        width: 5.4,
+        height: 1.08,
+        thickness: 0.05,
+        edgeMaterial: cutEdgeCreamMat,
+        texScale: 1024,
+        shapeFn: (s, w, h) => {
+          const hw = w / 2;
+          s.moveTo(-hw * 0.94, 0);
+          s.lineTo(hw * 0.94, 0);
+          s.lineTo(hw, h * 0.22);
+          s.lineTo(hw * 0.95, h * 0.88);
+          s.quadraticCurveTo(0, h * 1.06, -hw * 0.95, h * 0.88);
+          s.lineTo(-hw, h * 0.22);
+          s.closePath();
+        },
+        drawFn: (ctx, W, H) => {
+          ctx.fillStyle = PALETTE.cream;
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.strokeStyle = PALETTE.redPrimary;
+          ctx.lineWidth = 8;
+          ctx.strokeRect(18, 18, W - 36, H - 36);
+
+          ctx.fillStyle = PALETTE.goldStar;
+          ctx.strokeStyle = PALETTE.redInk;
+          ctx.lineWidth = 4;
+          drawHandStar(ctx, 68, H * 0.50, 20, true);
+          drawHandStar(ctx, W - 68, H * 0.50, 20, true);
+
+          ctx.fillStyle = '#5c1c1a';
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 34px "Comic Sans MS", "Chalkboard SE", cursive';
+          ctx.fillText('MAY THE COMING YEAR', W * 0.5, H * 0.44);
+          ctx.font = 'bold 31px "Comic Sans MS", "Chalkboard SE", cursive';
+          ctx.fillStyle = PALETTE.redPrimary;
+          ctx.fillText('BE FILLED WITH LOVE AND HAPPINESS', W * 0.5, H * 0.80);
+        }
+      });
+
+      bannerHinge.pivot.add(bannerCard);
+      return bannerHinge;
+    }
+
+    function createCloudSideFlanks(parent) {
+      const flanks = [
+        { x: -2.55, z: 0.65, rotY: 0.22, delay: 0.62, starCount: 2 },
+        { x: 2.55, z: 0.65, rotY: -0.22, delay: 0.66, starCount: 3 }
+      ];
+
+      flanks.forEach((f, idx) => {
+        const hinge = new PaperHinge({
+          name: `cloud-flank-${idx}`,
+          parent,
+          position: new THREE.Vector3(f.x, 0.18, f.z),
+          rotationY: f.rotY,
+          delay: f.delay,
+          stiffness: 150,
+          damping: 12.5,
+          swayAmp: 0.011,
+          swayPhase: idx * 1.4
+        });
+
+        const card = createPrintedCardMesh({
+          width: 1.55,
+          height: 1.35,
+          thickness: 0.05,
+          edgeMaterial: cutEdgeCreamMat,
+          texScale: 512,
+          shapeFn: (s, w, h) => {
+            const hw = w / 2;
+            s.moveTo(-hw * 0.85, 0);
+            s.lineTo(hw * 0.85, 0);
+            s.quadraticCurveTo(hw * 1.05, h * 0.45, hw * 0.68, h * 0.72);
+            s.quadraticCurveTo(hw * 0.25, h * 1.02, -hw * 0.15, h * 0.78);
+            s.quadraticCurveTo(-hw * 0.65, h * 0.96, -hw * 0.88, h * 0.55);
+            s.quadraticCurveTo(-hw * 1.02, h * 0.22, -hw * 0.85, 0);
+            s.closePath();
+          },
+          drawFn: (ctx, W, H) => {
+            ctx.fillStyle = PALETTE.cream;
+            ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = PALETTE.redPrimary;
+            ctx.lineWidth = 4;
+            drawHandStar(ctx, W * 0.42, H * 0.46, 22, false);
+            if (f.starCount >= 2) {
+              drawHandStar(ctx, W * 0.68, H * 0.34, 15, false);
+            }
+            if (f.starCount >= 3) {
+              drawHandStar(ctx, W * 0.56, H * 0.68, 13, false);
+            }
+          }
+        });
+        hinge.pivot.add(card);
+      });
+    }
+
+    const paperSnowflakes = [];
+    function createPaperSnowSystem(parent) {
+      const flakeGeom = new THREE.CircleGeometry(0.05, 6);
+      const starGeom = new THREE.CircleGeometry(0.062, 5);
+      const whiteMat = new THREE.MeshLambertMaterial({ color: PALETTE.cream, side: THREE.DoubleSide });
+      const softRoseMat = new THREE.MeshLambertMaterial({ color: PALETTE.softRose, side: THREE.DoubleSide });
+
+      for (let i = 0; i < 40; i++) {
+        const isStar = i % 5 === 0;
+        const mesh = new THREE.Mesh(isStar ? starGeom : flakeGeom, isStar ? softRoseMat : whiteMat);
+        const startX = (rand() - 0.5) * 9.4;
+        const startY = 0.6 + rand() * 4.6;
+        const startZ = (rand() - 0.5) * 6.0;
+
+        mesh.position.set(startX, startY, startZ);
+        mesh.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+        mesh.castShadow = false;
+        parent.add(mesh);
+
+        paperSnowflakes.push({
+          mesh,
+          baseX: startX,
+          speedY: 0.2 + rand() * 0.22,
+          driftFreq: 0.8 + rand() * 1.0,
+          driftAmp: 0.16 + rand() * 0.22,
+          phase: rand() * Math.PI * 2,
+          rotSpeedX: (rand() - 0.5) * 1.6,
+          rotSpeedY: (rand() - 0.5) * 1.6
+        });
+      }
+    }
+
+    const worldRoot = new THREE.Group();
+    scene.add(worldRoot);
+
+    createOpenBookBase(worldRoot);
+    createDieCutSnowVillage(worldRoot);
+    createHeroCoupleGroup(worldRoot);
+    createCloudSideFlanks(worldRoot);
+    createHeartSpeechBubblePopUp(worldRoot);
+    createGreetingBannerPopUp(worldRoot);
+    createPaperSnowSystem(worldRoot);
+
+    let elapsed = 0;
+    let isBookOpen = true;
+    let lastFrameTime = performance.now();
+
+    function replayPopUp() {
+      elapsed = 0;
+      isBookOpen = true;
+      animatedHinges.forEach(h => h.reset(true));
+      soundEngine.playPaperFlap(0.75);
+    }
+
+    function toggleBookState() {
+      isBookOpen = !isBookOpen;
+      if (isBookOpen) {
+        elapsed = 0;
+        animatedHinges.forEach(h => h.reset(true));
+        soundEngine.playPaperFlap(0.8);
+      } else {
+        animatedHinges.forEach(h => h.setTargetOpen(false));
+        soundEngine.playPaperFlap(0.6);
+      }
+    }
+
+    document.getElementById('btn-replay').addEventListener('click', replayPopUp);
+    document.getElementById('btn-toggle-book').addEventListener('click', toggleBookState);
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+      camera.position.copy(defaultCamPos);
+      controls.target.copy(defaultCamTarget);
+      controls.update();
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const rawDt = (now - lastFrameTime) / 1000;
+      lastFrameTime = now;
+      const dt = Math.min(0.05, Math.max(0, rawDt));
+      elapsed += dt;
+
+      for (let i = 0; i < animatedHinges.length; i++) {
+        animatedHinges[i].update(elapsed, dt, isBookOpen);
+      }
+
+      for (let i = 0; i < paperSnowflakes.length; i++) {
+        const f = paperSnowflakes[i];
+        f.mesh.visible = isBookOpen;
+        if (!isBookOpen) continue;
+
+        f.mesh.position.y -= f.speedY * dt;
+        f.mesh.position.x = f.baseX + Math.sin(elapsed * f.driftFreq + f.phase) * f.driftAmp;
+        f.mesh.rotation.x += f.rotSpeedX * dt;
+        f.mesh.rotation.y += f.rotSpeedY * dt;
+
+        if (f.mesh.position.y < 0.25) {
+          f.mesh.position.y = 5.2;
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
