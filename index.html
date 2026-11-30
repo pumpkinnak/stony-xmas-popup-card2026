@@ -141,7 +141,7 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
     const HERO_CANDIDATES = [
-      './Christmas 2026_Stony_2.jpg',
+      './Christmas 2026_Stony.png',
       './couple.jpg',
       './couple.png',
       './Couple.png',
@@ -898,7 +898,7 @@
       let currentMesh = null;
       function mountImg(img) {
         if (currentMesh) mainHinge.pivot.remove(currentMesh);
-        currentMesh = buildHeroCardFromImage(img, true);
+        currentMesh = buildHeroCardFromImage(img, false);
         mainHinge.pivot.add(currentMesh);
         document.getElementById('error-banner').style.display = 'none';
       }
